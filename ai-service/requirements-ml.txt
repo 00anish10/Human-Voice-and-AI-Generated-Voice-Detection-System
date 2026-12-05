@@ -1,0 +1,15 @@
+# Optional ML / audio-analysis dependencies.
+# Install after the core requirements:
+#   pip install -r requirements-ml.txt
+#
+# NOTE: Some packages (e.g. torch, librosa) may not yet publish wheels for
+# Python 3.14. If installation fails, use Python 3.11 or 3.12 for this service.
+
+numpy>=1.26
+scipy>=1.14
+soundfile>=0.12
+librosa>=0.10
+scikit-learn>=1.5
+torch>=2.5
+torchaudio>=2.5
+transformers>=4.47
