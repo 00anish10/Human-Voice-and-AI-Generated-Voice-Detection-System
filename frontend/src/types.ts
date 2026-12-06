@@ -1,5 +1,15 @@
 export type Verdict = 'human' | 'ai' | 'uncertain';
 
+export type UserRole = 'user' | 'admin';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
 export type AnalysisStatus = 'queued' | 'processing' | 'completed' | 'failed';
 
 export type DataMode = 'demo' | 'live';

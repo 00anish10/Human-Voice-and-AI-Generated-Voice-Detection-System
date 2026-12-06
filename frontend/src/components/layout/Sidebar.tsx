@@ -3,11 +3,15 @@ import {
   AudioLines,
   History,
   LayoutDashboard,
+  LogOut,
   Settings,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { useSettings } from '../../context/settings-context';
+import { useAuth } from '../../context/auth-context';
+import { useToast } from '../../context/toast-context';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -23,7 +27,18 @@ export interface SidebarProps {
 
 export function Sidebar({ open, onClose }: SidebarProps) {
   const { settings } = useSettings();
+  const { user, logout } = useAuth();
+  const { toast } = useToast();
   const liveMode = settings.mode === 'live';
+  const isAdmin = user?.role === 'admin';
+  const initials = user
+    ? user.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() ?? '')
+        .join('')
+    : '';
 
   return (
     <>
@@ -110,7 +125,47 @@ export function Sidebar({ open, onClose }: SidebarProps) {
           })}
         </nav>
 
-        <div className="px-3 pb-2">
+        <div className="space-y-2 px-3 pb-2">
+          {user ? (
+            <div className="glass-card rounded-xl p-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#7c3aed,#22d3ee)] text-[11px] font-semibold text-white">
+                  {initials}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-mist-100">
+                    {user.name}
+                  </p>
+                  <p className="truncate text-[11px] text-mist-500">
+                    {user.email}
+                  </p>
+                </div>
+              </div>
+              {isAdmin ? (
+                <Link
+                  to="/admin"
+                  onClick={onClose}
+                  className="mt-2 flex items-center gap-2 rounded-lg border border-brand-400/20 bg-brand-500/10 px-2.5 py-1.5 text-xs font-medium text-brand-200 transition hover:bg-brand-500/15"
+                >
+                  <ShieldCheck className="size-3.5" />
+                  Admin console
+                </Link>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  toast('Signed out.', 'info');
+                  onClose();
+                }}
+                className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-mist-400 transition hover:bg-white/5 hover:text-mist-100"
+              >
+                <LogOut className="size-3.5" />
+                Sign out
+              </button>
+            </div>
+          ) : null}
+
           <Link
             to="/settings"
             onClick={onClose}
