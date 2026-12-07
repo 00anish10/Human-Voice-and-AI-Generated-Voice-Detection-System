@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { Settings } from '../types';
 
 export const DEFAULT_SETTINGS: Settings = {
-  mode: 'demo',
+  mode: 'live',
   apiBaseUrl: import.meta.env.VITE_API_URL ?? 'http://localhost:3000',
   decisionThreshold: 0.6,
   reduceMotion: false,

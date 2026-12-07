@@ -7,9 +7,13 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "prestart": "npm run build",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:seed": "tsx src/db/seed.ts",
+    "db:setup": "npm run db:migrate && npm run db:seed"
   },
   "engines": {
     "node": ">=20"
@@ -17,8 +21,10 @@
   "dependencies": {
     "@fastify/cors": "^11.4.3",
     "@fastify/helmet": "^13.2.1",
+    "@fastify/jwt": "^10.2.9",
     "@fastify/multipart": "^10.1.9",
     "@fastify/rate-limit": "^11.3.0",
+    "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.8",
     "pg": "^8.23.1",

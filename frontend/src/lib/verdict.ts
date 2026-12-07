@@ -37,6 +37,7 @@ export function buildMetrics(
     dynamicRangeDb: features.dynamicRangeDb,
     spectralFlatness: features.spectralFlatness,
     pitchStability: clamp(1 - features.spectralFlatness * 2.2, 0, 1),
+    peak: features.peak,
   };
 }
 

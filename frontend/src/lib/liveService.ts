@@ -5,45 +5,8 @@ import type {
   HealthResult,
   Settings,
 } from '../types';
-
-const POLL_INTERVAL_MS = 1000;
-const MAX_POLLS = 120;
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-function baseUrl(settings: Settings): string {
-  return settings.apiBaseUrl.replace(/\/+$/, '');
-}
-
-async function parseJson<T>(response: Response): Promise<T> {
-  const text = await response.text();
-  let data: unknown = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
-  }
-
-  if (!response.ok) {
-    const record = data as
-      | { message?: string; error?: string; detail?: string }
-      | null;
-    const message =
-      record?.message ??
-      record?.error ??
-      record?.detail ??
-      `Request failed with status ${response.status}`;
-    throw new Error(message);
-  }
-
-  return data as T;
-}
+import { api, ApiError } from './api';
+import { computeAudioFeatures, decodeAudioFile } from './audio';
 
 function normalize(input: Analysis): Analysis {
   return {
@@ -54,38 +17,17 @@ function normalize(input: Analysis): Analysis {
   };
 }
 
-function extractList(data: unknown): Analysis[] {
-  if (Array.isArray(data)) return data as Analysis[];
-  if (data && typeof data === 'object') {
-    const record = data as {
-      items?: Analysis[];
-      analyses?: Analysis[];
-      data?: Analysis[];
-    };
-    if (Array.isArray(record.items)) return record.items;
-    if (Array.isArray(record.analyses)) return record.analyses;
-    if (Array.isArray(record.data)) return record.data;
-  }
-  return [];
-}
-
 export function createLiveService(settings: Settings): AnalysisService {
-  const base = baseUrl(settings);
-
-  async function fetchOne(id: string): Promise<Analysis | null> {
-    const response = await fetch(`${base}/api/analyses/${encodeURIComponent(id)}`);
-    if (response.status === 404) return null;
-    const data = await parseJson<Analysis>(response);
-    return normalize(data);
-  }
+  const baseUrl = settings.apiBaseUrl.replace(/\/+$/, '');
+  const options = { baseUrl };
+  const uploadOptions = { baseUrl, timeoutMs: 120_000 };
 
   return {
     mode: 'live',
 
     async list(): Promise<Analysis[]> {
-      const response = await fetch(`${base}/api/analyses`);
-      const data = await parseJson<unknown>(response);
-      return extractList(data)
+      const data = await api.get<Analysis[]>('/api/analyses', options);
+      return data
         .map(normalize)
         .sort(
           (a, b) =>
@@ -94,7 +36,13 @@ export function createLiveService(settings: Settings): AnalysisService {
     },
 
     async get(id: string): Promise<Analysis | null> {
-      return fetchOne(id);
+      try {
+        const data = await api.get<Analysis>(`/api/analyses/${encodeURIComponent(id)}`, options);
+        return normalize(data);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
     },
 
     async analyze(
@@ -103,116 +51,80 @@ export function createLiveService(settings: Settings): AnalysisService {
     ): Promise<Analysis> {
       onProgress({
         stage: 'decoding',
-        percent: 12,
-        label: 'Uploading audio sample',
+        percent: 10,
+        label: 'Decoding audio',
+      });
+
+      const buffer = await decodeAudioFile(file);
+      const features = computeAudioFeatures(buffer);
+
+      onProgress({
+        stage: 'features',
+        percent: 32,
+        label: 'Extracting acoustic features',
       });
 
       const form = new FormData();
       form.append('file', file);
-
-      const response = await fetch(`${base}/api/analyses`, {
-        method: 'POST',
-        body: form,
-      });
-      const created = normalize(await parseJson<Analysis>(response));
-
-      if (created.status === 'completed' && created.metrics && created.verdict) {
-        onProgress({
-          stage: 'done',
-          percent: 100,
-          label: 'Analysis complete',
-        });
-        return created;
-      }
+      form.append('features', JSON.stringify(features));
+      form.append('threshold', String(settings.decisionThreshold));
 
       onProgress({
-        stage: 'features',
-        percent: 34,
-        label: 'Sample queued for processing',
+        stage: 'model',
+        percent: 58,
+        label: 'Running detection model',
       });
 
-      for (let attempt = 0; attempt < MAX_POLLS; attempt += 1) {
-        await delay(POLL_INTERVAL_MS);
-        const current = await fetchOne(created.id);
+      const created = await api.postForm<Analysis>(
+        '/api/analyses',
+        form,
+        uploadOptions,
+      );
 
-        if (!current) {
-          throw new Error('The analysis could not be found on the server.');
-        }
+      onProgress({
+        stage: 'finalizing',
+        percent: 88,
+        label: 'Finalizing result',
+      });
+      onProgress({
+        stage: 'done',
+        percent: 100,
+        label: 'Analysis complete',
+      });
 
-        if (current.status === 'failed') {
-          throw new Error(current.error ?? 'The analysis failed on the server.');
-        }
-
-        if (
-          current.status === 'completed' &&
-          current.metrics &&
-          current.verdict
-        ) {
-          onProgress({
-            stage: 'done',
-            percent: 100,
-            label: 'Analysis complete',
-          });
-          return current;
-        }
-
-        const percent = Math.min(94, 44 + attempt * 0.7);
-        onProgress({
-          stage: attempt > 6 ? 'finalizing' : 'model',
-          percent,
-          label:
-            current.status === 'queued'
-              ? 'Waiting for a worker'
-              : 'Model processing',
-        });
-      }
-
-      throw new Error('Analysis timed out. Please try again.');
+      return normalize(created);
     },
 
     async remove(id: string): Promise<void> {
-      const response = await fetch(
-        `${base}/api/analyses/${encodeURIComponent(id)}`,
-        { method: 'DELETE' },
-      );
-      if (!response.ok && response.status !== 404) {
-        await parseJson<unknown>(response);
+      try {
+        await api.delete(`/api/analyses/${encodeURIComponent(id)}`, options);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return;
+        throw error;
       }
     },
 
     async clear(): Promise<void> {
-      const response = await fetch(`${base}/api/analyses`, {
-        method: 'DELETE',
-      });
-      if (!response.ok && response.status !== 404) {
-        await parseJson<unknown>(response);
-      }
+      await api.delete('/api/analyses', options);
     },
 
     async health(): Promise<HealthResult> {
       const started = performance.now();
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-
       try {
-        const response = await fetch(`${base}/health`, {
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          return {
-            ok: false,
-            error: `Health check returned ${response.status}`,
-          };
-        }
-        const data = (await response.json()) as {
+        const data = await api.get<{
+          status?: string;
           service?: string;
           version?: string;
-        };
+        }>('/health', options);
         return {
-          ok: true,
+          ok: data.status === 'ok',
           service: data.service ?? 'backend',
           version: data.version,
           latencyMs: Math.round(performance.now() - started),
+          error:
+            data.status && data.status !== 'ok'
+              ? 'Service is running in a degraded state.'
+              : undefined,
         };
       } catch (error) {
         return {
@@ -220,8 +132,6 @@ export function createLiveService(settings: Settings): AnalysisService {
           error:
             error instanceof Error ? error.message : 'Could not reach server',
         };
-      } finally {
-        clearTimeout(timeout);
       }
     },
   };

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Download,
+  FileSpreadsheet,
   History,
   RefreshCw,
   Search,
@@ -17,7 +18,7 @@ import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
 import { AnalysisRow } from '../components/analysis/AnalysisRow';
-import { downloadJson } from '../lib/format';
+import { downloadCsv, downloadJson } from '../lib/format';
 import { cn } from '../lib/cn';
 
 type VerdictFilter = 'all' | Verdict;
@@ -89,6 +90,41 @@ export default function HistoryPage() {
     toast('History exported as JSON.', 'success');
   };
 
+  const exportCsv = (): void => {
+    if (filtered.length === 0) return;
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(
+      `veri-voice-history-${stamp}.csv`,
+      [
+        'File name',
+        'Uploaded',
+        'Verdict',
+        'Status',
+        'AI probability',
+        'Human probability',
+        'Confidence',
+        'Duration (s)',
+        'Sample rate (Hz)',
+        'Size (bytes)',
+        'Model',
+      ],
+      filtered.map((item) => [
+        item.fileName,
+        item.createdAt,
+        item.verdict ?? '',
+        item.status,
+        item.metrics?.aiProbability ?? '',
+        item.metrics?.humanProbability ?? '',
+        item.metrics?.confidence ?? '',
+        item.metrics?.durationSec ?? '',
+        item.metrics?.sampleRate ?? '',
+        item.fileSize,
+        item.modelVersion,
+      ]),
+    );
+    toast('History exported as CSV.', 'success');
+  };
+
   const handleDelete = async (): Promise<void> => {
     if (!pendingDelete) return;
     setBusy(true);
@@ -155,6 +191,15 @@ export default function HistoryPage() {
             Export
           </Button>
           <Button
+            variant="outline"
+            size="sm"
+            onClick={exportCsv}
+            disabled={filtered.length === 0}
+            leftIcon={<FileSpreadsheet className="size-4" />}
+          >
+            CSV
+          </Button>
+          <Button
             variant="danger"
             size="sm"
             onClick={() => setConfirmClear(true)}
@@ -165,6 +210,27 @@ export default function HistoryPage() {
           </Button>
         </div>
       </div>
+
+      {error && analyses.length > 0 ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-2xl border border-danger-500/30 bg-danger-500/10 p-4 text-xs text-danger-400 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span className="flex items-start gap-2 leading-relaxed">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            Showing the last loaded results. {error}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void refresh()}
+            loading={loading}
+            leftIcon={<RefreshCw className="size-4" />}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
 
       <Card className="p-3 sm:p-4">
         <div className="flex flex-col gap-3">
@@ -335,7 +401,7 @@ export default function HistoryPage() {
         open={confirmClear}
         onClose={() => setConfirmClear(false)}
         title="Clear all history?"
-        description="This removes every saved analysis and its stored audio from this browser. This cannot be undone."
+        description="This removes every saved analysis and its uploaded audio from the server. This cannot be undone."
         footer={
           <div className="flex justify-end gap-2">
             <Button

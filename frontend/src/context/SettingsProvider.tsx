@@ -6,27 +6,37 @@ import {
   type ReactNode,
 } from 'react';
 import type { Settings } from '../types';
+import { SETTINGS_STORAGE_KEY } from '../lib/config';
 import {
   DEFAULT_SETTINGS,
   SettingsContext,
   type SettingsContextValue,
 } from './settings-context';
 
-const STORAGE_KEY = 'hvai.settings.v1';
-
 function loadSettings(): Settings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<Settings>;
     return {
       ...DEFAULT_SETTINGS,
-      ...parsed,
-      mode: parsed.mode === 'live' ? 'live' : 'demo',
+      mode: 'live',
+      apiBaseUrl:
+        typeof parsed.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()
+          ? parsed.apiBaseUrl.trim()
+          : DEFAULT_SETTINGS.apiBaseUrl,
       decisionThreshold:
         typeof parsed.decisionThreshold === 'number'
           ? Math.min(0.95, Math.max(0.5, parsed.decisionThreshold))
           : DEFAULT_SETTINGS.decisionThreshold,
+      reduceMotion:
+        typeof parsed.reduceMotion === 'boolean'
+          ? parsed.reduceMotion
+          : DEFAULT_SETTINGS.reduceMotion,
+      autoAnalyze:
+        typeof parsed.autoAnalyze === 'boolean'
+          ? parsed.autoAnalyze
+          : DEFAULT_SETTINGS.autoAnalyze,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -38,9 +48,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     setSettings((previous) => {
-      const next = { ...previous, ...patch };
+      const next = { ...previous, ...patch, mode: 'live' as const };
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // ignore persistence failures
       }
@@ -50,7 +60,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const resetSettings = useCallback(() => {
     try {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(SETTINGS_STORAGE_KEY);
     } catch {
       // ignore
     }

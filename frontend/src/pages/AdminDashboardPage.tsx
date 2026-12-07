@@ -1,7 +1,14 @@
-import { useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   ArrowUpRight,
   AudioLines,
   Bot,
@@ -10,6 +17,8 @@ import {
   Gauge,
   LayoutDashboard,
   LogOut,
+  Pencil,
+  Plus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -17,10 +26,14 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { AuthUser, UserRole, Verdict } from '../types';
+import type {
+  AdminAnalysis,
+  AdminStats,
+  AdminUser,
+  UserRole,
+  Verdict,
+} from '../types';
 import { useAuth } from '../context/auth-context';
-import { useAnalyses } from '../context/analyses-context';
-import { useSettings } from '../context/settings-context';
 import { useToast } from '../context/toast-context';
 import { AnimatedBackground } from '../components/ui/AnimatedBackground';
 import { Card } from '../components/ui/Card';
@@ -31,7 +44,16 @@ import { Modal } from '../components/ui/Modal';
 import { AnimatedNumber } from '../components/ui/AnimatedNumber';
 import { Spinner } from '../components/ui/Spinner';
 import { VerdictBadge } from '../components/analysis/VerdictBadge';
-import { formatDate, formatPercent, formatRelative } from '../lib/format';
+import { MetricsGrid } from '../components/analysis/MetricsGrid';
+import {
+  formatBytes,
+  formatDate,
+  formatDuration,
+  formatPercent,
+  formatRelative,
+} from '../lib/format';
+import { api } from '../lib/api';
+import { computeStats } from '../lib/verdict';
 import { cn } from '../lib/cn';
 
 type AdminTab = 'overview' | 'users' | 'analyses';
@@ -39,6 +61,23 @@ type UserFilter = 'all' | UserRole;
 type VerdictFilter = 'all' | Verdict;
 
 const WEEK_AGO_MS = Date.now() - 7 * 86_400_000;
+
+const FIELD_CLASS =
+  'h-10 w-full rounded-xl border border-white/10 bg-ink-850/70 px-3 text-sm text-mist-100 placeholder:text-mist-500 focus:border-brand-400/50 focus:outline-none focus:ring-1 focus:ring-brand-400/40 disabled:cursor-not-allowed disabled:opacity-60';
+
+interface UserFormState {
+  name: string;
+  email: string;
+  password: string;
+  role: UserRole;
+}
+
+const EMPTY_USER_FORM: UserFormState = {
+  name: '',
+  email: '',
+  password: '',
+  role: 'user',
+};
 
 const TABS: Array<{
   key: AdminTab;
@@ -118,17 +157,64 @@ function StatCard({
 }
 
 export default function AdminDashboardPage() {
-  const { user, users, logout, updateRole, deleteUser } = useAuth();
-  const { analyses, stats, loading, refresh } = useAnalyses();
-  const { settings } = useSettings();
+  const { user, logout } = useAuth();
   const { toast } = useToast();
+
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [analyses, setAnalyses] = useState<AdminAnalysis[]>([]);
+  const [statsData, setStatsData] = useState<AdminStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actingUserId, setActingUserId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [userQuery, setUserQuery] = useState('');
   const [userFilter, setUserFilter] = useState<UserFilter>('all');
   const [analysisQuery, setAnalysisQuery] = useState('');
   const [verdictFilter, setVerdictFilter] = useState<VerdictFilter>('all');
-  const [pendingDelete, setPendingDelete] = useState<AuthUser | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<AdminUser | null>(null);
+  const [pendingDeleteAnalysis, setPendingDeleteAnalysis] =
+    useState<AdminAnalysis | null>(null);
+  const [viewingAnalysis, setViewingAnalysis] =
+    useState<AdminAnalysis | null>(null);
+  const [userModal, setUserModal] = useState<{
+    mode: 'create' | 'edit';
+    user?: AdminUser;
+  } | null>(null);
+  const [userForm, setUserForm] = useState<UserFormState>(EMPTY_USER_FORM);
+  const [savingUser, setSavingUser] = useState(false);
+  const [deletingAnalysis, setDeletingAnalysis] = useState(false);
+
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [nextUsers, nextAnalyses, nextStats] = await Promise.all([
+        api.get<AdminUser[]>('/api/admin/users'),
+        api.get<AdminAnalysis[]>('/api/admin/analyses'),
+        api.get<AdminStats>('/api/admin/stats'),
+      ]);
+      setUsers(nextUsers);
+      setAnalyses(nextAnalyses);
+      setStatsData(nextStats);
+    } catch (caught) {
+      const message =
+        caught instanceof Error
+          ? caught.message
+          : 'Could not load administrator data.';
+      setError(message);
+      toast(message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const stats = useMemo(() => computeStats(analyses), [analyses]);
 
   const admins = useMemo(
     () => users.filter((item) => item.role === 'admin'),
@@ -138,11 +224,10 @@ export default function AdminDashboardPage() {
     () => users.filter((item) => item.role === 'user'),
     [users],
   );
-  const newThisWeek = useMemo(() => {
-    return users.filter(
-      (item) => new Date(item.createdAt).getTime() >= WEEK_AGO_MS,
-    ).length;
-  }, [users]);
+  const newThisWeek =
+    statsData?.users.newThisWeek ??
+    users.filter((item) => new Date(item.createdAt).getTime() >= WEEK_AGO_MS)
+      .length;
 
   const filteredUsers = useMemo(() => {
     const trimmed = userQuery.trim().toLowerCase();
@@ -188,15 +273,24 @@ export default function AdminDashboardPage() {
   }, [analyses]);
 
   const maxActivity = Math.max(1, ...activity.map((day) => day.count));
-  const totalUsers = users.length;
+  const totalUsers = statsData?.users.total ?? users.length;
   const adminShare = totalUsers > 0 ? admins.length / totalUsers : 0;
-  const detectionRate = stats.total > 0 ? stats.ai / stats.total : 0;
+  const totalAnalyses = statsData?.analyses.total ?? stats.total;
+  const aiDetected = statsData?.analyses.ai ?? stats.ai;
+  const humanDetected = statsData?.analyses.human ?? stats.human;
+  const uncertainDetected = statsData?.analyses.uncertain ?? stats.uncertain;
+  const failedAnalyses = statsData?.analyses.failed ?? 0;
+  const last24h = statsData?.analyses.last24h ?? 0;
+  const avgConfidence =
+    statsData?.analyses.avgConfidence ?? stats.avgConfidence;
+  const detectionRate =
+    totalAnalyses > 0 ? aiDetected / totalAnalyses : 0;
   const recentAnalyses = analyses.slice(0, 5);
   const recentUsers = users.slice(0, 5);
 
   if (!user) return null;
 
-  const handleRole = (target: AuthUser) => {
+  const handleRole = async (target: AdminUser): Promise<void> => {
     if (target.id === user.id) {
       toast('You cannot change your own role.', 'error');
       return;
@@ -206,22 +300,136 @@ export default function AdminDashboardPage() {
       return;
     }
     const nextRole: UserRole = target.role === 'admin' ? 'user' : 'admin';
-    updateRole(target.id, nextRole);
-    toast(
-      `${target.name} is now ${nextRole === 'admin' ? 'an administrator' : 'a member'}.`,
-      'success',
-    );
+    setActingUserId(target.id);
+    try {
+      const updated = await api.patch<AdminUser>(
+        `/api/admin/users/${target.id}/role`,
+        { role: nextRole },
+      );
+      setUsers((previous) =>
+        previous.map((item) =>
+          item.id === updated.id
+            ? { ...item, ...updated, analysisCount: item.analysisCount }
+            : item,
+        ),
+      );
+      toast(
+        `${target.name} is now ${nextRole === 'admin' ? 'an administrator' : 'a member'}.`,
+        'success',
+      );
+      await load();
+    } catch (caught) {
+      toast(
+        caught instanceof Error ? caught.message : 'Could not update the role.',
+        'error',
+      );
+    } finally {
+      setActingUserId(null);
+    }
   };
 
-  const handleDelete = () => {
+  const handleDelete = async (): Promise<void> => {
     if (!pendingDelete) return;
     if (pendingDelete.id === user.id) {
       toast('You cannot remove your own account.', 'error');
       return;
     }
-    deleteUser(pendingDelete.id);
-    toast(`${pendingDelete.name}'s account was removed.`, 'success');
-    setPendingDelete(null);
+    setDeleting(true);
+    try {
+      await api.delete(`/api/admin/users/${pendingDelete.id}`);
+      toast(`${pendingDelete.name}'s account was removed.`, 'success');
+      setPendingDelete(null);
+      await load();
+    } catch (caught) {
+      toast(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not remove the account.',
+        'error',
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const openCreateUser = (): void => {
+    setUserForm(EMPTY_USER_FORM);
+    setUserModal({ mode: 'create' });
+  };
+
+  const openEditUser = (member: AdminUser): void => {
+    setUserForm({
+      name: member.name,
+      email: member.email,
+      password: '',
+      role: member.role,
+    });
+    setUserModal({ mode: 'edit', user: member });
+  };
+
+  const handleSaveUser = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (!userModal) return;
+    if (userForm.name.trim().length < 2) {
+      toast('Enter a name with at least 2 characters.', 'error');
+      return;
+    }
+    if (userModal.mode === 'create' && userForm.password.length < 8) {
+      toast('Password must be at least 8 characters.', 'error');
+      return;
+    }
+    setSavingUser(true);
+    try {
+      if (userModal.mode === 'create') {
+        await api.post('/api/admin/users', {
+          name: userForm.name.trim(),
+          email: userForm.email.trim(),
+          password: userForm.password,
+          role: userForm.role,
+        });
+        toast('User created.', 'success');
+      } else if (userModal.user) {
+        await api.patch(`/api/admin/users/${userModal.user.id}`, {
+          name: userForm.name.trim(),
+          email: userForm.email.trim(),
+          role: userForm.role,
+          ...(userForm.password ? { password: userForm.password } : {}),
+        });
+        toast('User updated.', 'success');
+      }
+      setUserModal(null);
+      await load();
+    } catch (caught) {
+      toast(
+        caught instanceof Error ? caught.message : 'Could not save the user.',
+        'error',
+      );
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleDeleteAnalysis = async (): Promise<void> => {
+    if (!pendingDeleteAnalysis) return;
+    setDeletingAnalysis(true);
+    try {
+      await api.delete(`/api/admin/analyses/${pendingDeleteAnalysis.id}`);
+      toast('Analysis removed.', 'success');
+      setPendingDeleteAnalysis(null);
+      setViewingAnalysis(null);
+      await load();
+    } catch (caught) {
+      toast(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not remove the analysis.',
+        'error',
+      );
+    } finally {
+      setDeletingAnalysis(false);
+    }
   };
 
   return (
@@ -308,7 +516,7 @@ export default function AdminDashboardPage() {
               fullWidth
               className="mt-2 justify-start"
               onClick={() => {
-                logout();
+                void logout();
                 toast('Signed out.', 'info');
               }}
               leftIcon={<LogOut className="size-4" />}
@@ -350,7 +558,7 @@ export default function AdminDashboardPage() {
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    logout();
+                    void logout();
                     toast('Signed out.', 'info');
                   }}
                   leftIcon={<LogOut className="size-4" />}
@@ -385,6 +593,27 @@ export default function AdminDashboardPage() {
           </header>
 
           <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+            {error ? (
+              <div
+                role="alert"
+                className="mb-5 flex flex-col gap-3 rounded-2xl border border-danger-500/30 bg-danger-500/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-start gap-2 text-xs text-danger-400">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span className="leading-relaxed">{error}</span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void load()}
+                  loading={loading}
+                  leftIcon={<RefreshCw className="size-4" />}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+
             {tab === 'overview' ? (
               <div className="space-y-6">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -402,7 +631,7 @@ export default function AdminDashboardPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => void refresh()}
+                    onClick={() => void load()}
                     loading={loading}
                     leftIcon={<RefreshCw className="size-4" />}
                   >
@@ -427,15 +656,17 @@ export default function AdminDashboardPage() {
                   />
                   <StatCard
                     label="Analyses run"
-                    value={stats.total}
-                    hint={`${stats.human} human · ${stats.uncertain} uncertain`}
+                    value={totalAnalyses}
+                    hint={`${humanDetected} human · ${uncertainDetected} uncertain · ${last24h} today`}
                     icon={AudioLines}
                     tone="human"
                   />
                   <StatCard
                     label="AI detected"
-                    value={stats.ai}
-                    hint={`${Math.round(detectionRate * 100)}% of completed`}
+                    value={aiDetected}
+                    hint={`${Math.round(detectionRate * 100)}%${
+                      failedAnalyses > 0 ? ` · ${failedAnalyses} failed` : ''
+                    }`}
                     icon={Bot}
                     tone="ai"
                   />
@@ -453,7 +684,7 @@ export default function AdminDashboardPage() {
                         </p>
                       </div>
                       <Badge variant="neutral" icon={<Activity className="size-3" />}>
-                        {analyses.length} total
+                        {totalAnalyses} total
                       </Badge>
                     </div>
 
@@ -561,10 +792,11 @@ export default function AdminDashboardPage() {
                     ) : (
                       <div className="divide-y divide-white/5">
                         {recentAnalyses.map((analysis) => (
-                          <Link
+                          <button
                             key={analysis.id}
-                            to={`/history/${analysis.id}`}
-                            className="flex items-center gap-3 px-4 py-3 transition hover:bg-white/[0.02]"
+                            type="button"
+                            onClick={() => setViewingAnalysis(analysis)}
+                            className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/[0.02]"
                           >
                             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-brand-500/15 bg-brand-500/10 text-brand-300">
                               <AudioLines className="size-4" />
@@ -584,7 +816,7 @@ export default function AdminDashboardPage() {
                                 {analysis.status}
                               </Badge>
                             )}
-                          </Link>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -601,35 +833,28 @@ export default function AdminDashboardPage() {
                       <div className="flex items-center justify-between">
                         <dt className="text-mist-500">Engine</dt>
                         <dd className="flex items-center gap-1.5 text-mist-200">
-                          <span
-                            className={cn(
-                              'size-2 rounded-full',
-                              settings.mode === 'live'
-                                ? 'bg-human-400'
-                                : 'bg-warn-400',
-                            )}
-                          />
-                          {settings.mode === 'live' ? 'Live API' : 'Demo engine'}
+                          <span className="size-2 rounded-full bg-human-400" />
+                          Live API
                         </dd>
                       </div>
                       <div className="flex items-center justify-between">
                         <dt className="text-mist-500">Model</dt>
                         <dd className="font-mono text-mist-200">
-                          {settings.mode === 'live' ? 'api' : 'demo-1.0.0'}
+                          heuristic-1.0.0
                         </dd>
                       </div>
                       <div className="flex items-center justify-between">
                         <dt className="text-mist-500">Storage</dt>
                         <dd className="flex items-center gap-1.5 text-mist-200">
                           <Database className="size-3.5 text-mist-500" />
-                          Local
+                          PostgreSQL
                         </dd>
                       </div>
                       <div className="flex items-center justify-between">
                         <dt className="text-mist-500">Avg. confidence</dt>
                         <dd className="tabular-nums text-mist-200">
-                          {stats.total > 0
-                            ? formatPercent(stats.avgConfidence, 0)
+                          {totalAnalyses > 0
+                            ? formatPercent(avgConfidence, 0)
                             : '—'}
                         </dd>
                       </div>
@@ -702,13 +927,29 @@ export default function AdminDashboardPage() {
                       Promote members to admins, revoke access or remove accounts.
                     </p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="brand" icon={<ShieldCheck className="size-3" />}>
                       {admins.length} admins
                     </Badge>
                     <Badge variant="neutral" icon={<Users className="size-3" />}>
                       {members.length} members
                     </Badge>
+                    <Button
+                      size="sm"
+                      onClick={openCreateUser}
+                      leftIcon={<Plus className="size-4" />}
+                    >
+                      Add user
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void load()}
+                      loading={loading}
+                      leftIcon={<RefreshCw className="size-4" />}
+                    >
+                      Refresh
+                    </Button>
                   </div>
                 </div>
 
@@ -751,9 +992,10 @@ export default function AdminDashboardPage() {
                 </Card>
 
                 <Card className="overflow-hidden">
-                  <div className="hidden grid-cols-[1fr_auto_auto_auto] items-center gap-4 border-b border-white/5 px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-mist-500 sm:grid">
+                  <div className="hidden grid-cols-[1fr_auto_auto_auto_auto] items-center gap-4 border-b border-white/5 px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-mist-500 sm:grid">
                     <span>Account</span>
                     <span className="text-center">Role</span>
+                    <span className="text-center">Analyses</span>
                     <span className="text-center">Joined</span>
                     <span className="text-right">Actions</span>
                   </div>
@@ -768,10 +1010,11 @@ export default function AdminDashboardPage() {
                     <div className="divide-y divide-white/5">
                       {filteredUsers.map((member) => {
                         const isSelf = member.id === user.id;
+                        const rowBusy = actingUserId === member.id;
                         return (
                           <div
                             key={member.id}
-                            className="flex flex-col gap-3 px-4 py-3 sm:grid sm:grid-cols-[1fr_auto_auto_auto] sm:items-center sm:gap-4"
+                            className="flex flex-col gap-3 px-4 py-3 sm:grid sm:grid-cols-[1fr_auto_auto_auto_auto] sm:items-center sm:gap-4"
                           >
                             <div className="flex items-center gap-3">
                               <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,rgba(139,92,246,0.3),rgba(34,211,238,0.15))] text-[11px] font-semibold text-brand-100">
@@ -796,16 +1039,36 @@ export default function AdminDashboardPage() {
                               <RoleBadge role={member.role} />
                             </div>
 
+                            <p
+                              className="text-[11px] text-mist-500 sm:text-center"
+                              title={
+                                member.lastAnalysisAt
+                                  ? `Last analysis ${formatDate(member.lastAnalysisAt)}`
+                                  : 'No analyses yet'
+                              }
+                            >
+                              {member.analysisCount}
+                            </p>
+
                             <p className="text-[11px] text-mist-500 sm:text-center">
                               {formatDate(member.createdAt)}
                             </p>
 
                             <div className="flex items-center gap-1.5 sm:justify-end">
+                              <button
+                                type="button"
+                                onClick={() => openEditUser(member)}
+                                className="rounded-lg p-2 text-mist-500 transition hover:bg-white/5 hover:text-mist-200"
+                                aria-label={`Edit ${member.name}`}
+                              >
+                                <Pencil className="size-4" />
+                              </button>
                               <Button
                                 variant="outline"
                                 size="sm"
-                                disabled={isSelf}
-                                onClick={() => handleRole(member)}
+                                disabled={isSelf || actingUserId !== null}
+                                loading={rowBusy}
+                                onClick={() => void handleRole(member)}
                                 leftIcon={
                                   member.role === 'admin' ? (
                                     <User className="size-3.5" />
@@ -820,7 +1083,7 @@ export default function AdminDashboardPage() {
                               </Button>
                               <button
                                 type="button"
-                                disabled={isSelf}
+                                disabled={isSelf || actingUserId !== null}
                                 onClick={() => setPendingDelete(member)}
                                 className="rounded-lg p-2 text-mist-500 transition hover:bg-danger-500/10 hover:text-danger-400 disabled:pointer-events-none disabled:opacity-30"
                                 aria-label={`Delete ${member.name}`}
@@ -855,9 +1118,20 @@ export default function AdminDashboardPage() {
                       Review every voice sample processed in this workspace.
                     </p>
                   </div>
-                  <Badge variant="brand" icon={<AudioLines className="size-3" />}>
-                    {analyses.length} records
-                  </Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="brand" icon={<AudioLines className="size-3" />}>
+                      {totalAnalyses} records
+                    </Badge>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void load()}
+                      loading={loading}
+                      leftIcon={<RefreshCw className="size-4" />}
+                    >
+                      Refresh
+                    </Button>
+                  </div>
                 </div>
 
                 <Card className="p-3 sm:p-4">
@@ -936,7 +1210,8 @@ export default function AdminDashboardPage() {
                               <p className="truncate text-sm font-medium text-mist-100">
                                 {analysis.fileName}
                               </p>
-                              <p className="text-[11px] text-mist-500">
+                              <p className="truncate text-[11px] text-mist-500">
+                                {analysis.ownerName} ·{' '}
                                 {formatDate(analysis.createdAt)}
                               </p>
                             </div>
@@ -955,13 +1230,14 @@ export default function AdminDashboardPage() {
                                 {analysis.status}
                               </Badge>
                             )}
-                            <Link
-                              to={`/history/${analysis.id}`}
+                            <button
+                              type="button"
+                              onClick={() => setViewingAnalysis(analysis)}
                               className="rounded-lg p-2 text-mist-500 transition hover:bg-white/5 hover:text-mist-200"
                               aria-label={`View ${analysis.fileName}`}
                             >
                               <ChevronRight className="size-4" />
-                            </Link>
+                            </button>
                           </div>
                         ))}
                       </div>
@@ -991,15 +1267,287 @@ export default function AdminDashboardPage() {
             <Button
               variant="ghost"
               onClick={() => setPendingDelete(null)}
+              disabled={deleting}
             >
               Cancel
             </Button>
             <Button
               variant="danger"
-              onClick={handleDelete}
+              onClick={() => void handleDelete()}
+              loading={deleting}
               leftIcon={<Trash2 className="size-4" />}
             >
               Remove account
+            </Button>
+          </div>
+        }
+      />
+
+      <Modal
+        open={Boolean(userModal)}
+        onClose={() => {
+          if (!savingUser) setUserModal(null);
+        }}
+        title={userModal?.mode === 'create' ? 'Add a user' : 'Edit user'}
+        description={
+          userModal?.mode === 'create'
+            ? 'Create a member or administrator account.'
+            : userModal?.user?.email
+        }
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setUserModal(null)}
+              disabled={savingUser}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="admin-user-form"
+              loading={savingUser}
+              leftIcon={
+                userModal?.mode === 'create' ? (
+                  <Plus className="size-4" />
+                ) : (
+                  <Pencil className="size-4" />
+                )
+              }
+            >
+              {userModal?.mode === 'create' ? 'Create user' : 'Save changes'}
+            </Button>
+          </div>
+        }
+      >
+        <form
+          id="admin-user-form"
+          className="space-y-3"
+          onSubmit={(event) => void handleSaveUser(event)}
+        >
+          <div className="space-y-1.5">
+            <label
+              htmlFor="admin-user-name"
+              className="text-xs font-medium text-mist-300"
+            >
+              Name
+            </label>
+            <input
+              id="admin-user-name"
+              className={FIELD_CLASS}
+              value={userForm.name}
+              onChange={(event) =>
+                setUserForm((current) => ({
+                  ...current,
+                  name: event.target.value,
+                }))
+              }
+              placeholder="Jane Doe"
+              required
+              minLength={2}
+              maxLength={120}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="admin-user-email"
+              className="text-xs font-medium text-mist-300"
+            >
+              Email
+            </label>
+            <input
+              id="admin-user-email"
+              type="email"
+              className={FIELD_CLASS}
+              value={userForm.email}
+              onChange={(event) =>
+                setUserForm((current) => ({
+                  ...current,
+                  email: event.target.value,
+                }))
+              }
+              placeholder="jane@example.com"
+              required
+              maxLength={254}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="admin-user-role"
+              className="text-xs font-medium text-mist-300"
+            >
+              Role
+            </label>
+            <select
+              id="admin-user-role"
+              className={FIELD_CLASS}
+              value={userForm.role}
+              onChange={(event) =>
+                setUserForm((current) => ({
+                  ...current,
+                  role: event.target.value as UserRole,
+                }))
+              }
+            >
+              <option value="user">Member</option>
+              <option value="admin">Administrator</option>
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="admin-user-password"
+              className="text-xs font-medium text-mist-300"
+            >
+              {userModal?.mode === 'create'
+                ? 'Password'
+                : 'New password (optional)'}
+            </label>
+            <input
+              id="admin-user-password"
+              type="password"
+              className={FIELD_CLASS}
+              value={userForm.password}
+              onChange={(event) =>
+                setUserForm((current) => ({
+                  ...current,
+                  password: event.target.value,
+                }))
+              }
+              placeholder={
+                userModal?.mode === 'create'
+                  ? 'At least 8 characters'
+                  : 'Leave blank to keep current password'
+              }
+              autoComplete="new-password"
+              required={userModal?.mode === 'create'}
+              minLength={8}
+              maxLength={72}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(viewingAnalysis)}
+        onClose={() => setViewingAnalysis(null)}
+        title={viewingAnalysis?.fileName ?? 'Analysis'}
+        description={
+          viewingAnalysis
+            ? `${viewingAnalysis.ownerName} (${viewingAnalysis.ownerEmail}) · ${formatDate(viewingAnalysis.createdAt)}`
+            : undefined
+        }
+        className="max-w-2xl"
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                if (!viewingAnalysis) return;
+                setPendingDeleteAnalysis(viewingAnalysis);
+                setViewingAnalysis(null);
+              }}
+              leftIcon={<Trash2 className="size-4" />}
+            >
+              Delete record
+            </Button>
+            <Button variant="ghost" onClick={() => setViewingAnalysis(null)}>
+              Close
+            </Button>
+          </div>
+        }
+      >
+        {viewingAnalysis ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-200/90">
+              Audio playback is disabled for administrators. This view shows
+              metadata only.
+            </div>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
+              <div>
+                <dt className="text-mist-500">Size</dt>
+                <dd className="text-mist-200">
+                  {formatBytes(viewingAnalysis.fileSize)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-mist-500">Type</dt>
+                <dd className="text-mist-200">{viewingAnalysis.mimeType}</dd>
+              </div>
+              <div>
+                <dt className="text-mist-500">Duration</dt>
+                <dd className="text-mist-200">
+                  {formatDuration(
+                    viewingAnalysis.durationSec ??
+                      viewingAnalysis.metrics?.durationSec ??
+                      0,
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-mist-500">Verdict</dt>
+                <dd className="text-mist-200">
+                  {viewingAnalysis.verdict ?? viewingAnalysis.status}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-mist-500">AI probability</dt>
+                <dd className="text-mist-200">
+                  {viewingAnalysis.metrics
+                    ? formatPercent(
+                        viewingAnalysis.metrics.aiProbability,
+                        0,
+                      )
+                    : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-mist-500">Quality</dt>
+                <dd className="text-mist-200">
+                  {typeof viewingAnalysis.qualityScore === 'number'
+                    ? formatPercent(viewingAnalysis.qualityScore, 0)
+                    : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-mist-500">Model</dt>
+                <dd className="text-mist-200">
+                  {viewingAnalysis.modelVersion}
+                </dd>
+              </div>
+            </dl>
+            {viewingAnalysis.metrics ? (
+              <MetricsGrid metrics={viewingAnalysis.metrics} />
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(pendingDeleteAnalysis)}
+        onClose={() => setPendingDeleteAnalysis(null)}
+        title="Delete this analysis?"
+        description={
+          pendingDeleteAnalysis
+            ? `"${pendingDeleteAnalysis.fileName}" from ${pendingDeleteAnalysis.ownerName} and its stored audio will be removed. This cannot be undone.`
+            : undefined
+        }
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setPendingDeleteAnalysis(null)}
+              disabled={deletingAnalysis}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void handleDeleteAnalysis()}
+              loading={deletingAnalysis}
+              leftIcon={<Trash2 className="size-4" />}
+            >
+              Delete analysis
             </Button>
           </div>
         }

@@ -34,13 +34,13 @@ const COPY = {
       {
         icon: Database,
         title: 'Private by default',
-        text: 'Demo mode keeps every sample on your device.',
+        text: 'Results are scoped to your account and access-controlled.',
       },
     ],
     stats: [
       { value: 'Real-time', label: 'Analysis' },
       { value: 'Explainable', label: 'Feature breakdown' },
-      { value: 'Local-first', label: 'Demo storage' },
+      { value: 'JWT', label: 'Secured sessions' },
     ],
   },
   admin: {
@@ -194,8 +194,7 @@ export function AuthShell({ role, children }: AuthShellProps) {
             {children}
 
             <p className="mx-auto mt-6 max-w-xs text-center text-[11px] leading-relaxed text-mist-500">
-              Prototype authentication. Accounts and sessions are stored locally
-              in this browser.
+              Protected by JWT authentication with automatic session refresh.
             </p>
           </div>
         </main>

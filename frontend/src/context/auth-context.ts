@@ -1,19 +1,31 @@
 import { createContext, useContext } from 'react';
 import type { AuthUser, UserRole } from '../types';
-import type { RegisterInput } from '../lib/auth';
+
+export interface RegisterInput {
+  name: string;
+  email: string;
+  password: string;
+  role?: UserRole;
+  inviteCode?: string;
+}
 
 export interface AuthContextValue {
   user: AuthUser | null;
-  users: AuthUser[];
+  ready: boolean;
   login: (
     email: string,
     password: string,
     role?: UserRole,
   ) => Promise<AuthUser>;
   register: (input: RegisterInput) => Promise<AuthUser>;
-  logout: () => void;
-  updateRole: (id: string, role: UserRole) => void;
-  deleteUser: (id: string) => void;
+  logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
+  updateProfile: (name: string) => Promise<AuthUser>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

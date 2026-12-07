@@ -1,20 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   Clock,
   Download,
   HardDrive,
   History,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
+import type { Analysis } from '../types';
 import { useAnalyses } from '../context/analyses-context';
 import { useToast } from '../context/toast-context';
-import { getAudio } from '../lib/audioStore';
+import { api } from '../lib/api';
 import { AudioPlayer } from '../components/audio/AudioPlayer';
+import { FactorBreakdown } from '../components/analysis/FactorBreakdown';
 import { VerdictCard } from '../components/analysis/VerdictCard';
 import { MetricsGrid } from '../components/analysis/MetricsGrid';
+import { QualityPanel } from '../components/analysis/QualityPanel';
 import { VerdictBadge } from '../components/analysis/VerdictBadge';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -56,13 +61,60 @@ function InfoRow({
   );
 }
 
+interface RemoteState {
+  id: string;
+  analysis: Analysis | null;
+  error: string | null;
+  loading: boolean;
+}
+
 export default function AnalysisDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { getById, loading, remove } = useAnalyses();
+  const { getById, getRemote, loading, remove } = useAnalyses();
   const { toast } = useToast();
 
-  const analysis = id ? getById(id) : undefined;
+  const cached = id ? getById(id) : undefined;
+  const [remote, setRemote] = useState<RemoteState | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const analysis =
+    cached ??
+    (remote && remote.id === id ? (remote.analysis ?? undefined) : undefined);
+
+  const remoteLoading = Boolean(
+    id && !cached && (!remote || remote.id !== id || remote.loading),
+  );
+  const remoteError =
+    remote && remote.id === id ? (remote.error ?? null) : null;
+
+  useEffect(() => {
+    if (!id || cached) return;
+
+    let cancelled = false;
+    setRemote({ id, analysis: null, error: null, loading: true });
+
+    getRemote(id)
+      .then((item) => {
+        if (cancelled) return;
+        setRemote({ id, analysis: item, error: null, loading: false });
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setRemote({
+          id,
+          analysis: null,
+          error:
+            caught instanceof Error
+              ? caught.message
+              : 'Could not load this analysis.',
+          loading: false,
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, cached, getRemote, reloadKey]);
 
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
   const [audioState, setAudioState] = useState<
@@ -77,22 +129,23 @@ export default function AnalysisDetailPage() {
 
     if (!analysis) return;
 
-    if (analysis.audioUrl) {
-      setAudioSrc(analysis.audioUrl);
-      setAudioState('ready');
+    if (!analysis.audioUrl) {
+      setAudioSrc(null);
+      setAudioState('unavailable');
       return;
     }
 
     setAudioState('loading');
 
     const load = async (): Promise<void> => {
-      const blob = await getAudio(analysis.id);
-      if (cancelled) return;
-      if (blob) {
+      try {
+        const blob = await api.getBlob(analysis.audioUrl as string);
+        if (cancelled) return;
         createdUrl = URL.createObjectURL(blob);
         setAudioSrc(createdUrl);
         setAudioState('ready');
-      } else {
+      } catch {
+        if (cancelled) return;
         setAudioSrc(null);
         setAudioState('unavailable');
       }
@@ -131,13 +184,34 @@ export default function AnalysisDetailPage() {
   };
 
   if (!analysis) {
-    if (loading) {
+    if (loading || remoteLoading) {
       return (
         <Card className="flex min-h-[320px] items-center justify-center p-8">
           <div className="flex flex-col items-center gap-3">
             <Spinner />
             <p className="text-sm text-mist-400">Loading analysis…</p>
           </div>
+        </Card>
+      );
+    }
+
+    if (remoteError) {
+      return (
+        <Card>
+          <EmptyState
+            icon={<AlertTriangle className="size-6" />}
+            title="Could not load analysis"
+            description={remoteError}
+            action={
+              <Button
+                size="sm"
+                leftIcon={<RefreshCw className="size-4" />}
+                onClick={() => setReloadKey((key) => key + 1)}
+              >
+                Try again
+              </Button>
+            }
+          />
         </Card>
       );
     }
@@ -183,9 +257,7 @@ export default function AnalysisDetailPage() {
                   {analysis.status}
                 </Badge>
               )}
-              <Badge variant={analysis.source === 'live' ? 'brand' : 'warn'}>
-                {analysis.source === 'live' ? 'Live' : 'Demo'}
-              </Badge>
+              <Badge variant="brand">Live</Badge>
             </div>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-mist-500">
               <span className="inline-flex items-center gap-1">
@@ -251,8 +323,8 @@ export default function AnalysisDetailPage() {
             </h3>
             {audioState === 'unavailable' ? (
               <div className="rounded-xl border border-white/5 bg-ink-850/50 p-6 text-center text-xs text-mist-400">
-                Stored audio is unavailable for this analysis — for example after
-                clearing browser data.
+                Stored audio is unavailable for this analysis. It may have been
+                removed from the server.
               </div>
             ) : audioState === 'loading' ? (
               <div className="flex items-center justify-center rounded-xl border border-white/5 bg-ink-850/50 py-10">
@@ -272,6 +344,20 @@ export default function AnalysisDetailPage() {
                 Acoustic features
               </h3>
               <MetricsGrid metrics={analysis.metrics} />
+            </Card>
+          ) : null}
+
+          <QualityPanel analysis={analysis} />
+
+          {analysis.metrics ? (
+            <Card className="p-4 sm:p-5">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h3 className="text-sm font-medium text-mist-100">
+                  Why this verdict
+                </h3>
+                <Badge variant="neutral">Signal contributions</Badge>
+              </div>
+              <FactorBreakdown metrics={analysis.metrics} />
             </Card>
           ) : null}
         </div>
@@ -300,12 +386,7 @@ export default function AnalysisDetailPage() {
             <h3 className="text-sm font-medium text-mist-100">Engine</h3>
             <dl className="mt-3 space-y-2.5">
               <InfoRow label="Model" value={analysis.modelVersion} />
-              <InfoRow
-                label="Source"
-                value={
-                  analysis.source === 'live' ? 'Live API' : 'Demo engine'
-                }
-              />
+              <InfoRow label="Source" value="Live API" />
               <InfoRow label="Status" value={analysis.status} />
               {analysis.metrics ? (
                 <InfoRow

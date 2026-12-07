@@ -21,6 +21,7 @@ import { Recorder } from '../components/audio/Recorder';
 import { AudioPlayer } from '../components/audio/AudioPlayer';
 import { VerdictCard } from '../components/analysis/VerdictCard';
 import { MetricsGrid } from '../components/analysis/MetricsGrid';
+import { QualityPanel } from '../components/analysis/QualityPanel';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -142,9 +143,7 @@ export default function AnalyzePage() {
             Detect whether speech is human or AI-generated in seconds.
           </p>
         </div>
-        <Badge variant={settings.mode === 'demo' ? 'warn' : 'brand'}>
-          {settings.mode === 'demo' ? 'Demo engine' : 'Live engine'}
-        </Badge>
+        <Badge variant="brand">Live engine</Badge>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1.02fr_1fr]">
@@ -251,8 +250,9 @@ export default function AnalyzePage() {
           <div className="mt-4 flex items-start gap-2 rounded-xl border border-white/5 bg-ink-850/30 p-3 text-[11px] leading-relaxed text-mist-500">
             <Info className="mt-0.5 size-3.5 shrink-0" />
             <p>
-              In demo mode audio is decoded and stored locally in your browser.
-              Nothing is uploaded to a server.
+              Your sample is decoded locally, then sent to the VeriVoice API for
+              analysis. Results and audio are stored securely and only visible to
+              your account.
             </p>
           </div>
         </Card>
@@ -308,6 +308,8 @@ export default function AnalyzePage() {
                   <MetricsGrid metrics={result.metrics} />
                 </Card>
               ) : null}
+
+              <QualityPanel analysis={result} />
 
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Link to={`/history/${result.id}`} className="flex-1">

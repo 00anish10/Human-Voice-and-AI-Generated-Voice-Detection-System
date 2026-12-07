@@ -268,8 +268,8 @@ export function Recorder({ onRecorded, disabled = false }: RecorderProps) {
         </Button>
       ) : (
         <p className="mt-4 max-w-xs text-xs leading-relaxed text-mist-500">
-          Speak naturally for 5–30 seconds. In demo mode, audio never leaves your
-          browser.
+          Speak naturally for 5–30 seconds. Your recording is sent to VeriVoice
+          for analysis and stored securely on your account.
         </p>
       )}
     </div>

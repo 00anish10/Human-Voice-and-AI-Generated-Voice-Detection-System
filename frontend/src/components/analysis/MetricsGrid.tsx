@@ -51,6 +51,13 @@ export function MetricsGrid({
       label: 'Pitch stability',
       value: formatPercent(metrics.pitchStability, 0),
     },
+    {
+      label: 'Peak level',
+      value:
+        typeof metrics.peak === 'number'
+          ? formatPercent(metrics.peak, 1)
+          : '—',
+    },
   ];
 
   return (

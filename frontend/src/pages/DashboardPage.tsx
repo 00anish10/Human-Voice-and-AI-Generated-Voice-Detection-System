@@ -4,7 +4,6 @@ import {
   AudioLines,
   Bot,
   ChevronRight,
-  FlaskConical,
   Gauge,
   History,
   Plus,
@@ -15,7 +14,6 @@ import {
   Waves,
 } from 'lucide-react';
 import { useAnalyses } from '../context/analyses-context';
-import { useSettings } from '../context/settings-context';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
@@ -69,7 +67,6 @@ const STEPS = [
 
 export default function DashboardPage() {
   const { analyses, stats, loading } = useAnalyses();
-  const { settings } = useSettings();
 
   const recent = analyses.slice(0, 5);
   const total = stats.total;
@@ -134,28 +131,6 @@ export default function DashboardPage() {
           <Button leftIcon={<Plus className="size-4" />}>New analysis</Button>
         </Link>
       </div>
-
-      {settings.mode === 'demo' ? (
-        <div className="flex flex-col gap-3 rounded-2xl border border-warn-500/20 bg-warn-500/[0.06] p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-warn-500/15 text-warn-400">
-              <FlaskConical className="size-4" />
-            </div>
-            <div>
-              <p className="text-sm font-medium text-mist-100">Demo engine active</p>
-              <p className="text-xs text-mist-400">
-                Analyses are simulated in your browser. Connect the Fastify
-                backend to run real inference.
-              </p>
-            </div>
-          </div>
-          <Link to="/settings" className="shrink-0">
-            <Button variant="outline" size="sm" rightIcon={<ChevronRight className="size-4" />}>
-              Configure
-            </Button>
-          </Link>
-        </div>
-      ) : null}
 
       <Reveal>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

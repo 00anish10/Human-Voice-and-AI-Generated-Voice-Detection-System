@@ -89,10 +89,7 @@ export function uid(prefix = 'a'): string {
   return `${prefix}_${Date.now().toString(36)}_${random}`;
 }
 
-export function downloadJson(filename: string, data: unknown): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], {
-    type: 'application/json',
-  });
+export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -101,4 +98,35 @@ export function downloadJson(filename: string, data: unknown): void {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+export function downloadJson(filename: string, data: unknown): void {
+  downloadBlob(
+    new Blob([JSON.stringify(data, null, 2)], {
+      type: 'application/json',
+    }),
+    filename,
+  );
+}
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+export function downloadCsv(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<unknown>>,
+): void {
+  const lines = [headers, ...rows].map((row) =>
+    row.map(escapeCsvCell).join(','),
+  );
+  downloadBlob(
+    new Blob([`\uFEFF${lines.join('\r\n')}`], {
+      type: 'text/csv;charset=utf-8',
+    }),
+    filename,
+  );
 }

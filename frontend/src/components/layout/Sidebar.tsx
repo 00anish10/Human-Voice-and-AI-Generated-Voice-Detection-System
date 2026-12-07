@@ -29,7 +29,6 @@ export function Sidebar({ open, onClose }: SidebarProps) {
   const { settings } = useSettings();
   const { user, logout } = useAuth();
   const { toast } = useToast();
-  const liveMode = settings.mode === 'live';
   const isAdmin = user?.role === 'admin';
   const initials = user
     ? user.name
@@ -154,7 +153,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
               <button
                 type="button"
                 onClick={() => {
-                  logout();
+                  void logout();
                   toast('Signed out.', 'info');
                   onClose();
                 }}
@@ -172,22 +171,11 @@ export function Sidebar({ open, onClose }: SidebarProps) {
             className="glass-card block rounded-xl p-3 transition hover:border-white/15"
           >
             <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  'size-2 rounded-full',
-                  liveMode
-                    ? 'animate-pulse-slow bg-human-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]'
-                    : 'bg-warn-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]',
-                )}
-              />
-              <p className="text-xs font-medium text-mist-200">
-                {liveMode ? 'Live engine' : 'Demo engine'}
-              </p>
+              <span className="size-2 animate-pulse-slow rounded-full bg-human-400 shadow-[0_0_10px_rgba(52,211,153,0.8)]" />
+              <p className="text-xs font-medium text-mist-200">Live engine</p>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-mist-500">
-              {liveMode
-                ? settings.apiBaseUrl.replace(/^https?:\/\//, '')
-                : 'Simulated locally. Connect a backend in settings.'}
+              {settings.apiBaseUrl.replace(/^https?:\/\//, '')}
             </p>
           </Link>
         </div>

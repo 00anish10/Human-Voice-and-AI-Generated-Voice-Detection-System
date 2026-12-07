@@ -14,6 +14,7 @@ export interface AnalysesContextValue {
   remove: (id: string) => Promise<void>;
   clear: () => Promise<void>;
   getById: (id: string) => Analysis | undefined;
+  getRemote: (id: string) => Promise<Analysis | null>;
 }
 
 export const AnalysesContext = createContext<AnalysesContextValue | null>(null);

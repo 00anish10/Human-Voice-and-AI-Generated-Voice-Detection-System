@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthProvider';
 import { SettingsProvider } from './context/SettingsProvider';
 import { ToastProvider } from './context/ToastProvider';
@@ -12,7 +12,6 @@ import AnalysisDetailPage from './pages/AnalysisDetailPage';
 import SettingsPage from './pages/SettingsPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
-import AdminLoginPage from './pages/AdminLoginPage';
 import AdminRegisterPage from './pages/AdminRegisterPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -27,7 +26,7 @@ export default function App() {
               <Routes>
                 <Route path="login" element={<LoginPage />} />
                 <Route path="register" element={<RegisterPage />} />
-                <Route path="admin/login" element={<AdminLoginPage />} />
+                <Route path="admin/login" element={<Navigate to="/login" replace />} />
                 <Route path="admin/register" element={<AdminRegisterPage />} />
 
                 <Route element={<RequireAuth />}>
@@ -44,6 +43,8 @@ export default function App() {
                 <Route element={<RequireAuth role="admin" />}>
                   <Route path="admin" element={<AdminDashboardPage />} />
                 </Route>
+
+                <Route path="*" element={<NotFoundPage />} />
               </Routes>
             </AnalysesProvider>
           </ToastProvider>

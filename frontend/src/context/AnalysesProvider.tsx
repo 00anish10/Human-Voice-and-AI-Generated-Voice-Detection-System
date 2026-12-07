@@ -8,6 +8,7 @@ import {
 import type { Analysis, AnalyzeProgress } from '../types';
 import { createService } from '../lib/service';
 import { computeStats } from '../lib/verdict';
+import { useAuth } from './auth-context';
 import { useSettings } from './settings-context';
 import {
   AnalysesContext,
@@ -15,6 +16,7 @@ import {
 } from './analyses-context';
 
 export function AnalysesProvider({ children }: { children: ReactNode }) {
+  const { user, ready } = useAuth();
   const { settings } = useSettings();
   const service = useMemo(
     () => createService(settings),
@@ -28,6 +30,13 @@ export function AnalysesProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    if (!ready || !user) {
+      setAnalyses([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
@@ -40,7 +49,7 @@ export function AnalysesProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [service]);
+  }, [service, ready, user]);
 
   useEffect(() => {
     void refresh();
@@ -79,6 +88,21 @@ export function AnalysesProvider({ children }: { children: ReactNode }) {
     [analyses],
   );
 
+  const getRemote = useCallback(
+    async (id: string): Promise<Analysis | null> => {
+      const item = await service.get(id);
+      if (item) {
+        setAnalyses((previous) =>
+          previous.some((entry) => entry.id === item.id)
+            ? previous
+            : [item, ...previous],
+        );
+      }
+      return item;
+    },
+    [service],
+  );
+
   const stats = useMemo(() => computeStats(analyses), [analyses]);
 
   const value = useMemo<AnalysesContextValue>(
@@ -92,8 +116,20 @@ export function AnalysesProvider({ children }: { children: ReactNode }) {
       remove,
       clear,
       getById,
+      getRemote,
     }),
-    [analyses, stats, loading, error, refresh, analyze, remove, clear, getById],
+    [
+      analyses,
+      stats,
+      loading,
+      error,
+      refresh,
+      analyze,
+      remove,
+      clear,
+      getById,
+      getRemote,
+    ],
   );
 
   return (

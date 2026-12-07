@@ -28,6 +28,7 @@ export interface AnalysisMetrics {
   dynamicRangeDb: number;
   spectralFlatness: number;
   pitchStability: number;
+  peak: number;
 }
 
 export interface Analysis {
@@ -44,6 +45,7 @@ export interface Analysis {
   source: DataMode;
   error?: string;
   audioUrl?: string;
+  qualityScore?: number;
 }
 
 export interface Settings {
@@ -61,6 +63,35 @@ export interface Stats {
   uncertain: number;
   avgConfidence: number;
   avgAiProbability: number;
+}
+
+export interface AdminUser extends AuthUser {
+  analysisCount: number;
+  lastAnalysisAt: string | null;
+}
+
+export interface AdminAnalysis extends Analysis {
+  ownerName: string;
+  ownerEmail: string;
+}
+
+export interface AdminStats {
+  users: {
+    total: number;
+    admins: number;
+    members: number;
+    newThisWeek: number;
+  };
+  analyses: {
+    total: number;
+    human: number;
+    ai: number;
+    uncertain: number;
+    failed: number;
+    last24h: number;
+    avgConfidence: number;
+    avgAiProbability: number;
+  };
 }
 
 export type AnalyzeStage =

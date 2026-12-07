@@ -1,32 +1,53 @@
-# React + TypeScript + Vite
+# VeriVoice frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The React app for VeriVoice. It handles recording, file upload, browser-side
+audio decoding, and renders the verdict, acoustic metrics and sample-quality
+feedback.
 
-Currently, two official plugins are available:
+See the [project README](../README.md) for the full setup. In short:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev      # http://localhost:5173
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The app talks to the backend at `http://localhost:3000` by default. You can
+change that under Settings → API base URL.
+
+A few things worth knowing before you dig in:
+
+- `src/lib/audio.ts` does the actual audio work — decoding files, FFT,
+  spectrogram, waveform and feature extraction. The backend mirrors this math
+  for WAV files, so if you change feature calculations here, change them there
+  too or the numbers will drift.
+- `src/lib/liveService.ts` is the only place that talks to the API. There is no
+  mock backend anymore; the live service is it.
+- `src/context/` holds auth, analyses, settings and toasts. Auth tokens are kept
+  in local storage and refreshed automatically.
+- `src/pages/AnalyzePage.tsx` is the main flow; `AnalysisDetailPage.tsx` is the
+  full report.
+
+Useful commands:
+
+```bash
+npm run lint     # oxlint
+npm run build    # type-check + production build
+npm run preview  # serve the build locally
+```
+
+3. Sign in with the seeded admin:
+- Email: admin@verivoice.app
+- Password: Admin123!
+
+The lint warnings you may see around `setState` inside effects are pre-existing
+and mostly cosmetic.
+
+## Environment
+
+Optional, in `frontend/.env`:
+
+```
+VITE_API_URL=http://localhost:3000
+```
+
+This only sets the default API URL; users can still override it in Settings.

@@ -1,55 +1,39 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Database,
   Download,
-  FlaskConical,
   Gauge,
   Info,
+  KeyRound,
+  LogOut,
   Radio,
   RotateCcw,
   Save,
   Settings2,
   Trash2,
+  User,
   Wifi,
 } from 'lucide-react';
-import type { DataMode, HealthResult, Settings } from '../types';
+import type { HealthResult, Settings } from '../types';
 import { useSettings } from '../context/settings-context';
 import { useAnalyses } from '../context/analyses-context';
+import { useAuth } from '../context/auth-context';
 import { useToast } from '../context/toast-context';
 import { createLiveService } from '../lib/liveService';
-import { createDemoService } from '../lib/mockService';
+import { validatePassword } from '../lib/password';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
 import { Toggle } from '../components/ui/Toggle';
+import { PasswordMeter } from '../components/auth/PasswordMeter';
 import { downloadJson, formatPercent } from '../lib/format';
 import { cn } from '../lib/cn';
 
-const MODES: Array<{
-  value: DataMode;
-  title: string;
-  description: string;
-  icon: typeof FlaskConical;
-}> = [
-  {
-    value: 'demo',
-    title: 'Demo engine',
-    description:
-      'Simulated locally in your browser. Great for exploring the UI without a backend.',
-    icon: FlaskConical,
-  },
-  {
-    value: 'live',
-    title: 'Live API',
-    description:
-      'Send samples to your Fastify backend and Python detection service for real inference.',
-    icon: Radio,
-  },
-];
+const FIELD_CLASS =
+  'h-10 w-full rounded-xl border border-white/10 bg-ink-850/70 px-3 text-sm text-mist-100 placeholder:text-mist-500 focus:border-brand-400/50 focus:outline-none focus:ring-1 focus:ring-brand-400/40 disabled:cursor-not-allowed disabled:opacity-60';
 
 function AboutRow({ label, value }: { label: string; value: string }) {
   return (
@@ -63,6 +47,13 @@ function AboutRow({ label, value }: { label: string; value: string }) {
 export default function SettingsPage() {
   const { settings, updateSettings, resetSettings } = useSettings();
   const { analyses, clear } = useAnalyses();
+  const {
+    user,
+    updateProfile,
+    changePassword,
+    logoutAll,
+    deleteAccount,
+  } = useAuth();
   const { toast } = useToast();
 
   const [draft, setDraft] = useState<Settings>(settings);
@@ -71,32 +62,73 @@ export default function SettingsPage() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const [profileName, setProfileName] = useState(user?.name ?? '');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [signingOutAll, setSigningOutAll] = useState(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  useEffect(() => {
+    setProfileName(user?.name ?? '');
+  }, [user?.name]);
 
   const dirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(settings),
     [draft, settings],
   );
 
+  const apiUrlError = useMemo(() => {
+    const value = draft.apiBaseUrl.trim();
+    if (!value) return 'Enter the API base URL.';
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return 'Use an http:// or https:// URL.';
+      }
+    } catch {
+      return 'Enter a valid URL, for example http://localhost:3000.';
+    }
+    return null;
+  }, [draft.apiBaseUrl]);
+
   const patch = (value: Partial<Settings>): void => {
     setDraft((previous) => ({ ...previous, ...value }));
   };
 
   const save = (): void => {
-    updateSettings(draft);
+    if (apiUrlError) {
+      toast(apiUrlError, 'error');
+      return;
+    }
+    updateSettings({
+      ...draft,
+      apiBaseUrl: draft.apiBaseUrl.trim().replace(/\/+$/, ''),
+    });
     toast('Settings saved.', 'success');
   };
 
   const testConnection = async (): Promise<void> => {
+    if (apiUrlError) {
+      toast(apiUrlError, 'error');
+      return;
+    }
     setTesting(true);
     setHealth(null);
     try {
-      const service =
-        draft.mode === 'live'
-          ? createLiveService({ ...draft, mode: 'live' })
-          : createDemoService({ ...draft, mode: 'demo' });
+      const service = createLiveService({
+        ...draft,
+        apiBaseUrl: draft.apiBaseUrl.trim(),
+        mode: 'live',
+      });
       const result = await service.health();
       setHealth(result);
       toast(
@@ -143,6 +175,98 @@ export default function SettingsPage() {
     toast('Settings reset to defaults.', 'info');
   };
 
+  const handleProfile = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (!user) return;
+    const name = profileName.trim();
+    if (name.length < 2) {
+      toast('Enter a name with at least 2 characters.', 'error');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      await updateProfile(name);
+      toast('Profile updated.', 'success');
+    } catch (caught) {
+      toast(
+        caught instanceof Error ? caught.message : 'Could not update profile.',
+        'error',
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handlePassword = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    const policyError = validatePassword(newPassword);
+    if (policyError) {
+      toast(policyError, 'error');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast('New passwords do not match.', 'error');
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      toast('Password updated. Other sessions were signed out.', 'success');
+    } catch (caught) {
+      toast(
+        caught instanceof Error ? caught.message : 'Could not update password.',
+        'error',
+      );
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const handleSignOutAll = async (): Promise<void> => {
+    setSigningOutAll(true);
+    try {
+      await logoutAll();
+      toast('Signed out of all sessions.', 'info');
+    } catch (caught) {
+      toast(
+        caught instanceof Error ? caught.message : 'Could not sign out.',
+        'error',
+      );
+    } finally {
+      setSigningOutAll(false);
+    }
+  };
+
+  const handleDeleteAccount = async (): Promise<void> => {
+    if (!deletePassword) {
+      toast('Enter your password to confirm.', 'error');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await deleteAccount(deletePassword);
+      setConfirmDeleteAccount(false);
+      setDeletePassword('');
+      toast('Your account and all data were deleted.', 'success');
+    } catch (caught) {
+      toast(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not delete your account.',
+        'error',
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   const threshold = draft.decisionThreshold;
 
   return (
@@ -156,7 +280,7 @@ export default function SettingsPage() {
             {dirty ? <Badge variant="warn">Unsaved changes</Badge> : null}
           </div>
           <p className="mt-1 text-sm text-mist-400">
-            Configure the detection engine, preferences and local data.
+            Configure the detection engine, your account and stored data.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -171,7 +295,7 @@ export default function SettingsPage() {
           <Button
             size="sm"
             onClick={save}
-            disabled={!dirty}
+            disabled={!dirty || Boolean(apiUrlError)}
             leftIcon={<Save className="size-4" />}
           >
             Save changes
@@ -188,55 +312,18 @@ export default function SettingsPage() {
                 Detection engine
               </h3>
             </div>
-            <p className="mt-1 text-xs text-mist-500">
-              Choose where voice samples are processed.
-            </p>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {MODES.map((option) => {
-                const Icon = option.icon;
-                const selected = draft.mode === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => patch({ mode: option.value })}
-                    className={cn(
-                      'rounded-xl border p-4 text-left transition',
-                      selected
-                        ? 'border-brand-400/50 bg-brand-500/[0.08] shadow-[0_10px_34px_-22px_rgba(139,92,246,0.9)]'
-                        : 'border-white/5 bg-ink-850/50 hover:border-white/10',
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Icon
-                          className={cn(
-                            'size-4',
-                            selected ? 'text-brand-300' : 'text-mist-500',
-                          )}
-                        />
-                        <span className="text-sm font-medium text-mist-100">
-                          {option.title}
-                        </span>
-                      </div>
-                      <span
-                        className={cn(
-                          'flex size-4 items-center justify-center rounded-full border',
-                          selected
-                            ? 'border-transparent bg-[linear-gradient(135deg,#7c3aed,#22d3ee)] text-white'
-                            : 'border-white/15',
-                        )}
-                      >
-                        {selected ? <Check className="size-3" /> : null}
-                      </span>
-                    </div>
-                    <p className="mt-2 text-xs leading-relaxed text-mist-500">
-                      {option.description}
-                    </p>
-                  </button>
-                );
-              })}
+            <div className="mt-4 flex items-start gap-3 rounded-xl border border-brand-400/20 bg-brand-500/[0.06] p-4">
+              <Radio className="mt-0.5 size-4 shrink-0 text-brand-300" />
+              <div>
+                <p className="text-sm font-medium text-mist-100">
+                  Live detection API
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-mist-500">
+                  Samples are analyzed by the Fastify backend and stored in
+                  PostgreSQL. Signed-in accounts can only access their own
+                  analyses.
+                </p>
+              </div>
             </div>
 
             <div className="mt-5 space-y-2">
@@ -254,9 +341,10 @@ export default function SettingsPage() {
                   onChange={(event) =>
                     patch({ apiBaseUrl: event.target.value })
                   }
-                  disabled={draft.mode === 'demo'}
                   placeholder="http://localhost:3000"
-                  className="h-10 min-w-0 flex-1 rounded-xl border border-white/10 bg-ink-850/70 px-3 text-sm text-mist-100 placeholder:text-mist-500 focus:border-brand-400/50 focus:outline-none focus:ring-1 focus:ring-brand-400/40 disabled:cursor-not-allowed disabled:opacity-50"
+                  aria-invalid={Boolean(apiUrlError)}
+                  aria-describedby="api-url-help"
+                  className={cn(FIELD_CLASS, 'min-w-0 flex-1')}
                 />
                 <Button
                   variant="outline"
@@ -267,12 +355,24 @@ export default function SettingsPage() {
                   Test
                 </Button>
               </div>
-              <p className="text-[11px] text-mist-500">
-                Used for live inference. The Fastify backend should expose{' '}
-                <code className="rounded bg-white/5 px-1 py-0.5 font-mono text-[10px] text-mist-300">
-                  /api/analyses
-                </code>
-                .
+              <p
+                id="api-url-help"
+                className={cn(
+                  'text-[11px]',
+                  apiUrlError ? 'text-danger-400' : 'text-mist-500',
+                )}
+              >
+                {apiUrlError ? (
+                  apiUrlError
+                ) : (
+                  <>
+                    Base URL of the Fastify backend. It must expose{' '}
+                    <code className="rounded bg-white/5 px-1 py-0.5 font-mono text-[10px] text-mist-300">
+                      /api/analyses
+                    </code>{' '}
+                    and JWT authentication endpoints.
+                  </>
+                )}
               </p>
 
               {health ? (
@@ -376,18 +476,203 @@ export default function SettingsPage() {
               />
             </div>
           </Card>
+
+          <Card className="p-5">
+            <div className="flex items-center gap-2">
+              <User className="size-4 text-brand-300" />
+              <h3 className="text-sm font-medium text-mist-100">Profile</h3>
+            </div>
+            <p className="mt-1 text-xs text-mist-500">
+              The name shown across your workspace.
+            </p>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => void handleProfile(event)}
+            >
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="profile-name"
+                    className="text-xs font-medium text-mist-300"
+                  >
+                    Display name
+                  </label>
+                  <input
+                    id="profile-name"
+                    value={profileName}
+                    onChange={(event) => setProfileName(event.target.value)}
+                    maxLength={120}
+                    autoComplete="name"
+                    className={FIELD_CLASS}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="profile-email"
+                    className="text-xs font-medium text-mist-300"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="profile-email"
+                    value={user?.email ?? ''}
+                    readOnly
+                    disabled
+                    className={FIELD_CLASS}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <Badge variant={user?.role === 'admin' ? 'brand' : 'neutral'}>
+                  {user?.role === 'admin' ? 'Administrator' : 'Member'}
+                </Badge>
+                <Button
+                  type="submit"
+                  size="sm"
+                  loading={savingProfile}
+                  disabled={!user || profileName.trim() === user.name}
+                  leftIcon={<Save className="size-4" />}
+                >
+                  Save profile
+                </Button>
+              </div>
+            </form>
+          </Card>
+
+          <Card className="p-5">
+            <div className="flex items-center gap-2">
+              <KeyRound className="size-4 text-brand-300" />
+              <h3 className="text-sm font-medium text-mist-100">Security</h3>
+            </div>
+            <p className="mt-1 text-xs text-mist-500">
+              Changing your password signs out every other session.
+            </p>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => void handlePassword(event)}
+            >
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="current-password"
+                  className="text-xs font-medium text-mist-300"
+                >
+                  Current password
+                </label>
+                <input
+                  id="current-password"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  autoComplete="current-password"
+                  maxLength={72}
+                  className={FIELD_CLASS}
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="new-password"
+                    className="text-xs font-medium text-mist-300"
+                  >
+                    New password
+                  </label>
+                  <input
+                    id="new-password"
+                    type="password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    autoComplete="new-password"
+                    maxLength={72}
+                    className={FIELD_CLASS}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="confirm-new-password"
+                    className="text-xs font-medium text-mist-300"
+                  >
+                    Confirm new password
+                  </label>
+                  <input
+                    id="confirm-new-password"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                    autoComplete="new-password"
+                    maxLength={72}
+                    className={FIELD_CLASS}
+                  />
+                </div>
+              </div>
+              <PasswordMeter password={newPassword} />
+              <div className="flex justify-end">
+                <Button
+                  type="submit"
+                  size="sm"
+                  loading={changingPassword}
+                  disabled={
+                    !currentPassword || !newPassword || !confirmPassword
+                  }
+                  leftIcon={<KeyRound className="size-4" />}
+                >
+                  Update password
+                </Button>
+              </div>
+            </form>
+
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/5 pt-4">
+              <div>
+                <p className="text-xs font-medium text-mist-200">
+                  Sign out everywhere
+                </p>
+                <p className="mt-0.5 text-[11px] text-mist-500">
+                  Revokes all refresh tokens on every device.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleSignOutAll()}
+                loading={signingOutAll}
+                leftIcon={<LogOut className="size-4" />}
+              >
+                Sign out all
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="border-danger-500/20 p-5">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="size-4 text-danger-400" />
+              <h3 className="text-sm font-medium text-mist-100">Danger zone</h3>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-mist-500">
+              Permanently delete your account along with every saved analysis,
+              stored audio file and refresh token. This cannot be undone.
+            </p>
+            <div className="mt-3 flex justify-end">
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => setConfirmDeleteAccount(true)}
+                leftIcon={<Trash2 className="size-4" />}
+              >
+                Delete account
+              </Button>
+            </div>
+          </Card>
         </div>
 
         <div className="space-y-6">
           <Card className="p-5">
             <div className="flex items-center gap-2">
               <Database className="size-4 text-human-300" />
-              <h3 className="text-sm font-medium text-mist-100">Local data</h3>
+              <h3 className="text-sm font-medium text-mist-100">Stored data</h3>
             </div>
             <p className="mt-1 text-xs text-mist-500">
               {analyses.length} saved{' '}
               {analyses.length === 1 ? 'analysis' : 'analyses'} with audio stored
-              in this browser.
+              securely on the server.
             </p>
             <div className="mt-3 space-y-2">
               <Button
@@ -429,11 +714,8 @@ export default function SettingsPage() {
             </div>
             <dl className="mt-3 space-y-2 text-xs">
               <AboutRow label="App version" value="v0.1.0" />
-              <AboutRow
-                label="Engine"
-                value={draft.mode === 'demo' ? 'Demo 1.0.0' : 'Fastify API'}
-              />
-              <AboutRow label="Storage" value="IndexedDB + localStorage" />
+              <AboutRow label="Engine" value="Fastify API" />
+              <AboutRow label="Storage" value="PostgreSQL + server disk" />
               <AboutRow label="Stack" value="React 19 · TS · Tailwind 4" />
             </dl>
             <p className="mt-3 border-t border-white/5 pt-3 text-[11px] leading-relaxed text-mist-500">
@@ -449,7 +731,7 @@ export default function SettingsPage() {
         open={confirmClear}
         onClose={() => setConfirmClear(false)}
         title="Clear all history?"
-        description="This removes every saved analysis and its stored audio from this browser. This cannot be undone."
+        description="This removes every saved analysis and its uploaded audio from the server. This cannot be undone."
         footer={
           <div className="flex justify-end gap-2">
             <Button
@@ -470,6 +752,57 @@ export default function SettingsPage() {
           </div>
         }
       />
+
+      <Modal
+        open={confirmDeleteAccount}
+        onClose={() => {
+          if (deletingAccount) return;
+          setConfirmDeleteAccount(false);
+          setDeletePassword('');
+        }}
+        title="Delete your account?"
+        description="This permanently removes your account, all saved analyses and stored audio. Enter your password to confirm."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setConfirmDeleteAccount(false);
+                setDeletePassword('');
+              }}
+              disabled={deletingAccount}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void handleDeleteAccount()}
+              loading={deletingAccount}
+              disabled={!deletePassword}
+              leftIcon={<Trash2 className="size-4" />}
+            >
+              Delete forever
+            </Button>
+          </div>
+        }
+      >
+        <label
+          htmlFor="delete-password"
+          className="text-xs font-medium text-mist-300"
+        >
+          Password
+        </label>
+        <input
+          id="delete-password"
+          type="password"
+          value={deletePassword}
+          onChange={(event) => setDeletePassword(event.target.value)}
+          autoComplete="current-password"
+          maxLength={72}
+          disabled={deletingAccount}
+          className={cn(FIELD_CLASS, 'mt-1.5')}
+        />
+      </Modal>
     </div>
   );
 }

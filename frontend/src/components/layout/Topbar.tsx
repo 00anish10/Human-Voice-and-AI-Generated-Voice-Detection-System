@@ -1,6 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { FlaskConical, Menu, Plus, Radio } from 'lucide-react';
-import { useSettings } from '../../context/settings-context';
+import { Menu, Plus, Radio } from 'lucide-react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 
@@ -39,10 +38,8 @@ function usePageMeta(pathname: string): { title: string; subtitle: string } {
 }
 
 export function Topbar({ onOpenNav }: { onOpenNav: () => void }) {
-  const { settings } = useSettings();
   const location = useLocation();
   const meta = usePageMeta(location.pathname);
-  const liveMode = settings.mode === 'live';
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/5 bg-ink-950/60 backdrop-blur-xl">
@@ -66,18 +63,13 @@ export function Topbar({ onOpenNav }: { onOpenNav: () => void }) {
           </p>
         </div>
 
-        <Link to="/settings" className="hidden sm:block">
-          <Badge
-            variant={liveMode ? 'brand' : 'warn'}
-            icon={
-              liveMode ? (
-                <Radio className="size-3" />
-              ) : (
-                <FlaskConical className="size-3" />
-              )
-            }
-          >
-            {liveMode ? 'Live' : 'Demo'}
+        <Link
+          to="/settings"
+          className="hidden sm:block"
+          title="Connected to the live API"
+        >
+          <Badge variant="brand" icon={<Radio className="size-3" />}>
+            Live
           </Badge>
         </Link>
 
