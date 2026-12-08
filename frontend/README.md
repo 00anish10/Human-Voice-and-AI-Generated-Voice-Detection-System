@@ -35,9 +35,13 @@ npm run build    # type-check + production build
 npm run preview  # serve the build locally
 ```
 
-3. Sign in with the seeded admin:
-- Email: admin@verivoice.app
-- Password: Admin123!
+Sign in through the single form at `/login`. The account's role decides where you
+land: members go to the dashboard, admins to `/admin`. Seeded development
+accounts are `admin@verivoice.app` / `Admin123!` and `user@verivoice.app` /
+`User123!`.
+
+The admin console manages users (create, edit, delete) and reviews analysis
+metadata. It deliberately cannot play or download other users' recordings.
 
 The lint warnings you may see around `setState` inside effects are pre-existing
 and mostly cosmetic.

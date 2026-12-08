@@ -5,6 +5,7 @@ import { query } from '../db/pool.js';
 import { AppError } from '../lib/errors.js';
 import { mapAnalysis, mapAuthUser } from '../lib/mappers.js';
 import { hashPassword } from '../lib/password.js';
+import { revokeAllRefreshTokens } from '../lib/refreshTokens.js';
 import { resolveAudioPath } from '../lib/upload.js';
 import type { AnalysisRow, AuthUser, UserRow } from '../types.js';
 
@@ -74,24 +75,22 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     const body = createUserSchema.parse(request.body);
     const email = body.email.toLowerCase();
 
-    const existing = await query('SELECT 1 FROM users WHERE lower(email) = $1', [
-      email,
-    ]);
-    if ((existing.rowCount ?? 0) > 0) {
+    const passwordHash = await hashPassword(body.password);
+    const { rows } = await query<UserRow>(
+      `INSERT INTO users (name, email, password_hash, role)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (lower(email)) DO NOTHING
+       RETURNING ${USER_LIST_COLUMNS}`,
+      [body.name, email, passwordHash, body.role],
+    );
+
+    if (!rows[0]) {
       throw new AppError(
         'An account with that email already exists.',
         409,
         'Conflict',
       );
     }
-
-    const passwordHash = await hashPassword(body.password);
-    const { rows } = await query<UserRow>(
-      `INSERT INTO users (name, email, password_hash, role)
-       VALUES ($1, $2, $3, $4)
-       RETURNING ${USER_LIST_COLUMNS}`,
-      [body.name, email, passwordHash, body.role],
-    );
 
     return reply.code(201).send({
       ...mapAuthUser(rows[0]),
@@ -159,6 +158,11 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       ],
     );
 
+    // A password reset or role change must invalidate existing sessions.
+    if (passwordHash !== null || nextRole !== target.role) {
+      await revokeAllRefreshTokens(id);
+    }
+
     return mapAuthUser(rows[0]);
   });
 
@@ -202,6 +206,10 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
        RETURNING ${USER_LIST_COLUMNS}`,
       [id, role],
     );
+
+    if (target.role !== role) {
+      await revokeAllRefreshTokens(id);
+    }
 
     return mapAuthUser(rows[0]);
   });

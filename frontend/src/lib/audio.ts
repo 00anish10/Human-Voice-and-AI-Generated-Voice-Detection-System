@@ -172,6 +172,11 @@ export function computeSpectrogram(
   };
 }
 
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
 export function computeAudioFeatures(buffer: AudioBuffer): AudioFeatures {
   const channel = buffer.getChannelData(0);
   let sumSquares = 0;
@@ -218,17 +223,27 @@ export function computeAudioFeatures(buffer: AudioBuffer): AudioFeatures {
   const spectralFlatness =
     arithmetic > 0 ? Math.min(1, geometric / arithmetic) : 0;
 
+  // Keep every field finite and inside the backend's accepted ranges. Edge
+  // cases (near-silent clips, single transients) can otherwise produce values
+  // like rmsDb = -400 or dynamicRangeDb = 250 and get rejected on upload.
   return {
-    durationSec: buffer.duration,
-    sampleRate: buffer.sampleRate,
-    channels: buffer.numberOfChannels,
-    rmsDb: rms > 0 ? 20 * Math.log10(rms) : -90,
-    spectralCentroidHz,
-    zeroCrossingRate: channel.length > 0 ? zeroCrossings / channel.length : 0,
-    dynamicRangeDb:
+    durationSec: clamp(buffer.duration, 1 / Math.max(1, buffer.sampleRate), 3600),
+    sampleRate: clamp(buffer.sampleRate, 1, 384_000),
+    channels: clamp(buffer.numberOfChannels, 1, 8),
+    rmsDb: clamp(rms > 0 ? 20 * Math.log10(rms) : -90, -160, 20),
+    spectralCentroidHz: clamp(spectralCentroidHz, 0, 48_000),
+    zeroCrossingRate: clamp(
+      channel.length > 0 ? zeroCrossings / channel.length : 0,
+      0,
+      1,
+    ),
+    dynamicRangeDb: clamp(
       rms > 0 && peak > 0 ? 20 * Math.log10(peak / rms) : 0,
-    spectralFlatness,
-    peak,
+      0,
+      160,
+    ),
+    spectralFlatness: clamp(spectralFlatness, 0, 1),
+    peak: clamp(peak, 0, 1),
   };
 }
 

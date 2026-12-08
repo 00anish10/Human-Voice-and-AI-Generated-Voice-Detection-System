@@ -767,9 +767,14 @@ export default function AdminDashboardPage() {
                     <div className="flex items-center justify-between border-b border-white/5 px-4 py-3.5">
                       <div className="flex items-center gap-2">
                         <AudioLines className="size-4 text-mist-500" />
-                        <h3 className="text-sm font-medium text-mist-100">
-                          Recent analyses
-                        </h3>
+                        <div>
+                          <h3 className="text-sm font-medium text-mist-100">
+                            Recent analyses
+                          </h3>
+                          <p className="mt-0.5 text-xs text-mist-500">
+                            Latest samples from members
+                          </p>
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -805,10 +810,22 @@ export default function AdminDashboardPage() {
                               <p className="truncate text-sm font-medium text-mist-100">
                                 {analysis.fileName}
                               </p>
-                              <p className="text-[11px] text-mist-500">
+                              <p className="truncate text-[11px] text-mist-500">
+                                {analysis.ownerName} ·{' '}
                                 {formatRelative(analysis.createdAt)}
                               </p>
                             </div>
+                            {analysis.metrics ? (
+                              <span className="hidden items-center gap-1 font-mono text-xs tabular-nums text-mist-300 sm:flex">
+                                <span className="text-[10px] uppercase text-mist-500">
+                                  AI
+                                </span>
+                                {formatPercent(
+                                  analysis.metrics.aiProbability,
+                                  0,
+                                )}
+                              </span>
+                            ) : null}
                             {analysis.verdict ? (
                               <VerdictBadge verdict={analysis.verdict} />
                             ) : (

@@ -21,6 +21,11 @@ function warnAboutProductionDefaults(): void {
       'SECURITY: ADMIN_INVITE_CODE is still the default value. Change it in production.',
     );
   }
+  if (env.ADMIN_PASSWORD === 'Admin123!') {
+    console.warn(
+      'SECURITY: ADMIN_PASSWORD is still the default value. Change it in production.',
+    );
+  }
 }
 
 async function main(): Promise<void> {

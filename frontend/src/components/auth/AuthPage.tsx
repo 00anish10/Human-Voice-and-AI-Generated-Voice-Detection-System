@@ -83,6 +83,11 @@ const DEMO_CREDENTIALS = {
   admin: { email: 'admin@verivoice.app', password: 'Admin123!' },
 } as const;
 
+const DEMO_ACCOUNTS = [
+  { label: 'Member', ...DEMO_CREDENTIALS.user },
+  { label: 'Administrator', ...DEMO_CREDENTIALS.admin },
+];
+
 export interface AuthPageProps {
   mode: 'login' | 'register';
   role: UserRole;
@@ -121,8 +126,6 @@ export function AuthPage({ mode, role }: AuthPageProps) {
       replace: true,
     });
   }, [user, navigate, location.state]);
-
-  const demo = DEMO_CREDENTIALS[role];
 
   const title = isLogin
     ? isAdmin
@@ -330,26 +333,36 @@ export function AuthPage({ mode, role }: AuthPageProps) {
       </form>
 
       {isLogin && import.meta.env.DEV ? (
-        <div className="mt-5 rounded-xl border border-white/5 bg-ink-850/50 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-mist-500">
-              Test {isAdmin ? 'admin account' : 'account'}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setEmail(demo.email);
-                setPassword(demo.password);
-                setError(null);
-              }}
-              className="text-[11px] font-medium text-brand-300 transition hover:text-brand-200"
-            >
-              Use these credentials
-            </button>
-          </div>
-          <p className="mt-1.5 font-mono text-[11px] text-mist-400">
-            {demo.email} · {demo.password}
+        <div className="mt-5 space-y-2 rounded-xl border border-white/5 bg-ink-850/50 p-3">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-mist-500">
+            Test accounts
           </p>
+          {DEMO_ACCOUNTS.map((account) => (
+            <div
+              key={account.email}
+              className="flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-mist-300">
+                  {account.label}
+                </p>
+                <p className="truncate font-mono text-[11px] text-mist-400">
+                  {account.email} · {account.password}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmail(account.email);
+                  setPassword(account.password);
+                  setError(null);
+                }}
+                className="shrink-0 text-[11px] font-medium text-brand-300 transition hover:text-brand-200"
+              >
+                Use
+              </button>
+            </div>
+          ))}
         </div>
       ) : null}
 

@@ -18,18 +18,26 @@ import {
 } from '../lib/upload.js';
 import type { AnalysisRow, AudioFeatures, AuthUser } from '../types.js';
 
+// Type/sanity checks only — values are clamped below. Older or edge-case
+// clients can legitimately produce out-of-range numbers (e.g. rmsDb = -400 for
+// near-silent audio) and those should not fail the whole upload.
 const featuresSchema = z.object({
-  durationSec: z.number().positive().max(60 * 60),
-  sampleRate: z.number().positive().max(384_000),
-  channels: z.number().int().positive().max(8),
-  rmsDb: z.number().min(-160).max(20),
-  spectralCentroidHz: z.number().min(0).max(48_000),
-  zeroCrossingRate: z.number().min(0).max(1),
-  dynamicRangeDb: z.number().min(0).max(160),
-  spectralFlatness: z.number().min(0).max(1),
+  durationSec: z.number().positive(),
+  sampleRate: z.number().positive(),
+  channels: z.number().int().positive(),
+  rmsDb: z.number(),
+  spectralCentroidHz: z.number(),
+  zeroCrossingRate: z.number(),
+  dynamicRangeDb: z.number(),
+  spectralFlatness: z.number(),
   // Default keeps older clients (pre-peak) working; WAV is re-measured anyway.
-  peak: z.number().min(0).max(1).optional().default(1),
+  peak: z.number().optional().default(1),
 });
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
 
 const paramsSchema = z.object({ id: z.string().uuid() });
 const thresholdSchema = z.coerce.number().min(0.5).max(0.95).optional();
@@ -63,17 +71,29 @@ function parseClientFeatures(
     );
   }
 
-  return result.data;
+  const features = result.data;
+  return {
+    durationSec: clamp(features.durationSec, 0.01, 60 * 60),
+    sampleRate: clamp(features.sampleRate, 1, 384_000),
+    channels: Math.round(clamp(features.channels, 1, 8)),
+    rmsDb: clamp(features.rmsDb, -160, 20),
+    spectralCentroidHz: clamp(features.spectralCentroidHz, 0, 48_000),
+    zeroCrossingRate: clamp(features.zeroCrossingRate, 0, 1),
+    dynamicRangeDb: clamp(features.dynamicRangeDb, 0, 160),
+    spectralFlatness: clamp(features.spectralFlatness, 0, 1),
+    peak: clamp(features.peak, 0, 1),
+  };
 }
 
 async function findAnalysis(
   id: string,
   user: AuthUser,
 ): Promise<AnalysisRow> {
+  // Owner-only on purpose: administrators manage metadata through /api/admin
+  // and must never be able to fetch another user's audio.
   const { rows } = await query<AnalysisRow>(
-    `SELECT * FROM analyses
-     WHERE id = $1 AND (user_id = $2 OR $3 = true)`,
-    [id, user.id, user.role === 'admin'],
+    'SELECT * FROM analyses WHERE id = $1 AND user_id = $2',
+    [id, user.id],
   );
 
   const row = rows[0];

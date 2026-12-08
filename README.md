@@ -37,7 +37,8 @@ PostgreSQL runs through Docker so you don't have to install it yourself.
    `AI_SERVICE_URL` is set and the service answers, its probability is used
    instead.
 4. The result is stored in Postgres; the audio file is kept on local disk and
-   served back only to its owner.
+   served back only to its owner. Administrators can review metadata in the
+   console but cannot play or download other people's recordings.
 5. Every analysis also gets a **quality score**, which warns you when a clip is
    too short, too quiet, clipped, or basically silent. Bad audio produces bad
    verdicts, so this is probably the most useful number on the page.
@@ -141,7 +142,7 @@ list). The ones you'll actually touch:
 | `MAX_UPLOAD_SIZE_MB` | `25` | Upload cap |
 
 The backend warns at startup if it's in production and still using the default
-JWT secret or admin invite code.
+JWT secret, admin invite code or admin password.
 
 ## API at a glance
 
@@ -159,13 +160,17 @@ All analysis routes require a bearer token.
 | `POST` | `/api/auth/account/delete` | Delete the account and its data |
 | `POST` | `/api/analyses` | Upload audio (multipart) and analyze it |
 | `GET` | `/api/analyses` | Your recent analyses |
-| `GET` | `/api/analyses/:id` | One analysis |
-| `GET` | `/api/analyses/:id/audio` | Stored audio (owner only) |
-| `DELETE` | `/api/analyses/:id` | Delete one analysis |
+| `GET` | `/api/analyses/:id` | One analysis (owner only) |
+| `GET` | `/api/analyses/:id/audio` | Stored audio (owner only, admins excluded) |
+| `DELETE` | `/api/analyses/:id` | Delete one analysis (owner only) |
 | `DELETE` | `/api/analyses` | Delete all of your analyses |
-| `GET` | `/api/admin/users` | List users (admin) |
+| `GET` | `/api/admin/users` | List users with counts (admin) |
+| `POST` | `/api/admin/users` | Create a user or admin (admin) |
+| `PATCH` | `/api/admin/users/:id` | Edit name/email/password/role (admin) |
 | `PATCH` | `/api/admin/users/:id/role` | Promote/demote (admin) |
 | `DELETE` | `/api/admin/users/:id` | Remove a user (admin) |
+| `GET` | `/api/admin/analyses` | All analyses, metadata only (admin) |
+| `DELETE` | `/api/admin/analyses/:id` | Remove an analysis (admin) |
 | `GET` | `/api/admin/stats` | Basic counts (admin) |
 
 Auth uses a short-lived JWT access token plus rotating refresh tokens stored in
@@ -177,6 +182,7 @@ Backend:
 
 ```bash
 npm run typecheck   # tsc --noEmit
+npm test            # unit tests for detection, WAV parsing, mapping, passwords
 npm run build       # compile to dist/
 npm start           # run the compiled server
 npm run db:migrate  # apply migrations
@@ -192,6 +198,19 @@ npm run build       # type-check and build
 npm run preview     # preview the build
 ```
 
+## Testing
+
+Backend unit tests use the built-in Node test runner (via `tsx`) and need no
+database:
+
+```bash
+cd backend && npm test
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs backend typecheck/tests/build,
+frontend lint/build, and an import check for the AI service on every push and
+pull request. There are no frontend or end-to-end tests yet.
+
 ## Troubleshooting
 
 - **`EADDRINUSE: 0.0.0.0:3000`** — something is already serving on 3000, usually
@@ -200,9 +219,10 @@ npm run preview     # preview the build
 - **`database unavailable`** — your `backend/.env` DB port/credentials don't
   match the running Postgres. `docker compose ps` should show the container, and
   the DB port should be the one in `.env`.
-- **400 from `/api/analyses`** — usually invalid audio features. The backend logs
-  the validator's reason; check the backend terminal. WAV is re-measured on the
-  server, so try a WAV if a compressed format is giving you trouble.
+- **400 from `/api/analyses`** — usually missing or malformed audio features.
+  Out-of-range values are clamped, so this means the `features` field was absent
+  or not valid JSON. WAV is re-measured on the server, so try a WAV if a
+  compressed format is giving you trouble.
 - **CORS errors** — `CORS_ORIGIN` in `backend/.env` must include the frontend
   origin (`http://localhost:5173` by default).
 
@@ -214,7 +234,8 @@ npm run preview     # preview the build
 - Only WAV is verified server-side. Other formats trust the browser's
   measurements.
 - Uploaded audio is stored unencrypted on the backend's disk.
-- There's no automated test suite yet.
+- Test coverage is limited to backend unit tests for the core logic; there are
+  no integration, frontend or end-to-end tests yet.
 
 ## License
 
